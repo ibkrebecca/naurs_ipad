@@ -73,9 +73,16 @@ const Hero = () => {
             <div className="embla__container">
               {slides.map((s, i) => (
                 <div className="embla__slide" key={i}>
-                  {s.video && (
+                  {/* Only the visible slide gets a <video>. Mounting them all
+                      made the home page download every class video at once. */}
+                  {s.video && i === slide && (
                     <video
                       src={s.video}
+                      poster={s.image}
+                      // "auto", not "metadata" — metadata suppresses the
+                      // buffering autoplay needs. The bandwidth saving comes
+                      // from the i === slide guard above, not from preload.
+                      preload="auto"
                       muted
                       loop
                       autoPlay

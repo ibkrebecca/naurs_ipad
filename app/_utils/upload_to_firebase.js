@@ -2,10 +2,10 @@
 
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { auth, storage } from "@/app/_components/backend/config";
-import compressVideo from "@/app/_utils/compress_video";
 
-// Keep videos small enough to stay comfortably within the Storage bucket.
-const MAX_VIDEO_SIZE_MB = 100;
+// Hard ceiling. Videos are compressed to ~8 MB by VideoField before they get
+// here, so anything near this is already an outlier worth blocking.
+const MAX_VIDEO_SIZE_MB = 25;
 
 // compress/resize an image with the Canvas API before upload
 const compressImage = (file, maxWidth) =>
@@ -40,18 +40,15 @@ const compressImage = (file, maxWidth) =>
  * Storage security rules (admins only), and the bytes go browser → Storage
  * directly, so there is no serverless body-size limit to worry about.
  *
+ * Videos must already be compressed .mp4 — see compress_video.js.
+ *
  * @param {File} file
- * @param {{ resourceType?: "image" | "video", maxImageWidth?: number, onProgress?: (pct: number) => void, onCompressProgress?: (pct: number) => void }} opts
+ * @param {{ resourceType?: "image" | "video", maxImageWidth?: number, onProgress?: (pct: number) => void }} opts
  * @returns {Promise<string>} the download url of the uploaded asset
  */
 const uploadToFirebase = async (
   file,
-  {
-    resourceType = "image",
-    maxImageWidth = 800,
-    onProgress,
-    onCompressProgress,
-  } = {}
+  { resourceType = "image", maxImageWidth = 800, onProgress } = {}
 ) => {
   if (!auth.currentUser) {
     throw new Error("You must be signed in to upload.");
@@ -62,16 +59,17 @@ const uploadToFirebase = async (
   let contentType = file.type;
 
   if (resourceType === "video") {
-    // Compress in the browser first so the stored file stays small. If
-    // compression fails (e.g. wasm/CDN issue), fall back to the original so
-    // the upload isn't fully blocked.
-    try {
-      upload_ = await compressVideo(file, { onProgress: onCompressProgress });
-    } catch {
-      upload_ = file;
+    // Videos arrive already compressed to .mp4 (see compress_video.js, driven
+    // by the VideoField component). Only .mp4 is ever stored, so reject
+    // anything else rather than letting a raw .mov through.
+    if (file.type !== "video/mp4") {
+      throw new Error(
+        "Only .mp4 videos can be uploaded. This one was not converted — try selecting it again."
+      );
     }
-    fileName = upload_.name;
-    contentType = upload_.type || "video/mp4";
+
+    contentType = "video/mp4";
+    fileName = `${(file.name || "video").replace(/\.[^.]+$/, "")}.mp4`;
 
     const sizeMB = upload_.size / (1024 * 1024);
     if (sizeMB > MAX_VIDEO_SIZE_MB) {

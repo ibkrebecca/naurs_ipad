@@ -1,13 +1,39 @@
 "use client";
 
-// Client-side video compression with ffmpeg.wasm (single-thread).
+// Client-side video compression, run before upload so the stored file stays
+// small — this keeps Firebase Storage usage (and playback bandwidth) down.
 //
-// We transcode in the browser BEFORE uploading so the stored file stays
-// small — this keeps Firebase Storage usage (and bandwidth on playback) down.
+// Three engines, tried in order:
 //
-// Single-thread ffmpeg.wasm does not use SharedArrayBuffer, so no COOP/COEP
-// headers (and no Next.js server changes) are required. The ~30 MB core is
-// lazy-loaded from a CDN only the first time an admin uploads a video.
+//   1. WebCodecs — demux + VideoDecoder + VideoEncoder, all hardware. Fastest
+//      and cheapest on memory, but needs WebCodecs *decode* support for the
+//      source codec.
+//   2. <video> bridge — plays the file and captures frames, then encodes on the
+//      hardware encoder. Covers HEVC and anything else the device can play but
+//      cannot decode through WebCodecs, which is the common iPad case. Runs at
+//      roughly playback speed.
+//   3. ffmpeg.wasm — software fallback for browsers with no WebCodecs at all.
+//      The ~30 MB core is lazy-loaded from a CDN and is memory hungry enough to
+//      fail on large files on mobile Safari.
+//
+// If ALL fail we throw, naming what the device is missing. An earlier version
+// silently fell back to uploading the untouched original, which is how 40 MB
+// .mov files ended up in the bucket with nobody noticing for a month.
+
+import {
+  MAX_FPS,
+  MAX_LONG_EDGE,
+  bitrateForDuration,
+} from "@/app/_utils/video_targets";
+import {
+  isWebCodecsSupported,
+  transcodeWithWebCodecs,
+} from "@/app/_utils/webcodecs_transcode";
+import {
+  isBridgeSupported,
+  transcodeWithVideoElement,
+} from "@/app/_utils/video_element_transcode";
+import { describeMissing } from "@/app/_utils/media_capabilities";
 
 // Pinned ffmpeg core version served from the CDN.
 const CORE_VERSION = "0.12.10";
@@ -46,17 +72,28 @@ const loadFFmpeg = async () => {
   }
 };
 
-/**
- * Compress a video to H.264 MP4 (max 720p, CRF 28, AAC audio) in the browser.
- *
- * @param {File} file the source video
- * @param {{ onProgress?: (pct: number) => void }} [opts]
- * @returns {Promise<File>} the compressed .mp4 file, or the original file if
- *   compression did not make it smaller.
- */
-const compressVideo = async (file, { onProgress } = {}) => {
+/** Read a video's duration in seconds without decoding it. */
+const durationOf = (file) =>
+  new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(probe.duration) ? probe.duration : 0);
+    };
+    probe.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(0);
+    };
+    probe.src = url;
+  });
+
+const transcodeWithFFmpeg = async (file, { onProgress } = {}) => {
   const { fetchFile } = await import("@ffmpeg/util");
   const ffmpeg = await loadFFmpeg();
+
+  const bitrate = bitrateForDuration(await durationOf(file));
 
   const onProgressHandler = ({ progress }) => {
     if (onProgress) {
@@ -75,20 +112,25 @@ const compressVideo = async (file, { onProgress } = {}) => {
     await ffmpeg.exec([
       "-i",
       inputName,
-      // Cap the long edge at 1280px (≈720p) while keeping aspect ratio.
-      // "-2" keeps the other dimension even, which H.264 requires.
+      // Cap the LONG edge, whichever way round the video is. The previous
+      // 'min(1280,iw)' only capped width, so portrait footage was never
+      // scaled down at all.
       "-vf",
-      "scale='min(1280,iw)':'-2'",
+      `scale='if(gt(iw,ih),min(${MAX_LONG_EDGE},iw),-2)':'if(gt(iw,ih),-2,min(${MAX_LONG_EDGE},ih))'`,
+      "-r",
+      String(MAX_FPS),
       "-c:v",
       "libx264",
       "-preset",
       "veryfast",
       "-crf",
-      "28",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "128k",
+      "30",
+      "-maxrate",
+      String(bitrate),
+      "-bufsize",
+      String(bitrate * 2),
+      // Class videos always play muted, so audio is dead weight.
+      "-an",
       // Move the moov atom to the front for faster web playback.
       "-movflags",
       "+faststart",
@@ -97,10 +139,8 @@ const compressVideo = async (file, { onProgress } = {}) => {
 
     const data = await ffmpeg.readFile(outputName);
     const blob = new Blob([data], { type: "video/mp4" });
-
-    // Never upload something bigger than the original.
-    if (blob.size >= file.size) {
-      return file;
+    if (blob.size === 0) {
+      throw new Error("Compression produced an empty file.");
     }
 
     const baseName = (file.name || "video").replace(/\.[^.]+$/, "");
@@ -111,6 +151,72 @@ const compressVideo = async (file, { onProgress } = {}) => {
     await ffmpeg.deleteFile(inputName).catch(() => {});
     await ffmpeg.deleteFile(outputName).catch(() => {});
   }
+};
+
+/**
+ * Compress a video to a small, web-friendly H.264 .mp4.
+ *
+ * @param {File} file the source video, in any container the browser can read
+ * @param {{ onProgress?: (pct: number) => void }} [opts]
+ * @returns {Promise<{ file: File, engine: string, enginesTried: string[], originalSize: number, compressedSize: number, durationMs: number }>}
+ * @throws if no engine can produce an .mp4 — never returns the original.
+ */
+const compressVideo = async (file, { onProgress } = {}) => {
+  const startedAt = Date.now();
+  const failures = [];
+  const enginesTried = [];
+
+  const engines = [
+    {
+      name: "hardware",
+      supported: isWebCodecsSupported,
+      run: transcodeWithWebCodecs,
+    },
+    {
+      name: "bridge",
+      supported: isBridgeSupported,
+      run: transcodeWithVideoElement,
+    },
+    {
+      name: "software",
+      // ffmpeg.wasm has no cheap capability probe — the only way to know is to
+      // try loading it.
+      supported: () => true,
+      run: transcodeWithFFmpeg,
+    },
+  ];
+
+  for (const engine of engines) {
+    if (!(await engine.supported())) {
+      failures.push(`${engine.name}: not supported by this browser`);
+      continue;
+    }
+
+    enginesTried.push(engine.name);
+    try {
+      const output = await engine.run(file, { onProgress });
+      return {
+        file: output,
+        engine: engine.name,
+        enginesTried,
+        originalSize: file.size,
+        compressedSize: output.size,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (err) {
+      failures.push(`${engine.name}: ${err?.message || err}`);
+      // Reset the bar so the next engine starts from zero rather than
+      // appearing to jump backwards.
+      onProgress?.(0);
+    }
+  }
+
+  // Name what the device lacks. A generic "compression failed" is useless when
+  // the person reading it is on an iPad in another country.
+  throw new Error(
+    `Could not compress this video, so it was not uploaded. ` +
+      `${describeMissing()} Tried — ${failures.join("; ")}`
+  );
 };
 
 export default compressVideo;

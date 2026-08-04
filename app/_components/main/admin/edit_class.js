@@ -22,6 +22,7 @@ import Image from "next/image";
 import { toast } from "react-toastify";
 import uploadToFirebase from "@/app/_utils/upload_to_firebase";
 import PricingEditor from "@/app/_components/main/admin/pricing_editor";
+import VideoField from "@/app/_components/main/admin/video_field";
 
 const EditClass = ({ selectedClass, onHide }) => {
   const [show, setShow] = useState(!!selectedClass);
@@ -31,7 +32,9 @@ const EditClass = ({ selectedClass, onHide }) => {
   const [rawImage, setRawImage] = useState(null);
   const [viewImage, setViewImage] = useState(selectedClass.image);
   const [rawVideo, setRawVideo] = useState(null);
-  const [viewVideo, setViewVideo] = useState(selectedClass.video);
+  // Set when the admin removes the saved video without picking a new one.
+  const [videoRemoved, setVideoRemoved] = useState(false);
+  const [isCompressing, setIsCompressing] = useState(false);
   const [categories, setCategories] = useState(null);
   const [category, setCategory] = useState(selectedClass.category);
   const [subCategory, setSubCategory] = useState(selectedClass.subcategory);
@@ -65,7 +68,7 @@ const EditClass = ({ selectedClass, onHide }) => {
 
       const updateClass_ = {
         image: viewImage,
-        video: viewVideo,
+        video: videoRemoved ? null : selectedClass.video,
         name: name.length <= 0 ? selectedClass.name : name,
         calendar: calendar.length <= 0 ? selectedClass.calendar : calendar,
         startingPrice: startingPrice === "" ? null : Number(startingPrice),
@@ -85,15 +88,11 @@ const EditClass = ({ selectedClass, onHide }) => {
       }
 
       if (rawVideo) {
-        setUploadLabel("Compressing Video");
+        setUploadLabel("Video");
         setUploadProgress(0);
         updateClass_.video = await uploadToFirebase(rawVideo, {
           resourceType: "video",
-          onCompressProgress: (pct) => setUploadProgress(pct),
-          onProgress: (pct) => {
-            setUploadLabel("Video");
-            setUploadProgress(pct);
-          },
+          onProgress: (pct) => setUploadProgress(pct),
         });
         setUploadProgress(null);
       }
@@ -295,55 +294,15 @@ const EditClass = ({ selectedClass, onHide }) => {
                 </div>
               </div>
 
-              <div className="mb-3">
-                <label className="form-label" htmlFor="video">
-                  Class Background Video (optional)
-                </label>
-
-                <div className={viewVideo && "d-flex"}>
-                  {viewVideo && (
-                    <div className="position-relative">
-                      <video
-                        src={viewVideo}
-                        muted
-                        loop
-                        autoPlay
-                        playsInline
-                        width={100}
-                        height={100}
-                        className="preview-image me-2"
-                      />
-
-                      <div
-                        onClick={() => setViewVideo(null)}
-                        className="pe-active alert alert-danger top-0 start-0 position-absolute py-0 pb-1 px-2 m-1"
-                      >
-                        <Trash size={16} color="red" className="text-danger" />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="cus-form-file w-100">
-                    <input
-                      type="file"
-                      accept="video/*"
-                      name="viewVideo"
-                      className="form-control"
-                      id="viewVideo"
-                      onChange={(e) => {
-                        const file = e.target.files[0];
-                        setRawVideo(file);
-
-                        if (file) {
-                          const videoURL = URL.createObjectURL(file);
-                          setViewVideo(videoURL);
-                        }
-                      }}
-                    />
-                    <label className="file-label" htmlFor="viewVideo" />
-                  </div>
-                </div>
-              </div>
+              <VideoField
+                existingUrl={selectedClass?.video || null}
+                onChange={(file) => {
+                  setRawVideo(file);
+                  if (file) setVideoRemoved(false);
+                }}
+                onClear={() => setVideoRemoved(true)}
+                onBusyChange={setIsCompressing}
+              />
 
               <PricingEditor
                 value={pricingTables}
@@ -386,7 +345,7 @@ const EditClass = ({ selectedClass, onHide }) => {
           <button
             type="submit"
             form="updateClass"
-            disabled={isLoading}
+            disabled={isLoading || isCompressing}
             className="btn btn-dark"
           >
             <TickSquare size={20} color="white" />

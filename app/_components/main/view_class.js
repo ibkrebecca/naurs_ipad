@@ -31,6 +31,8 @@ const ViewClass = ({ selectedClass, onHide }) => {
         {selectedClass.video && (
           <video
             src={selectedClass.video}
+            poster={selectedClass.image}
+            preload="auto"
             muted
             loop
             autoPlay

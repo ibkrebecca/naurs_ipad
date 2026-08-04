@@ -21,6 +21,7 @@ import { db } from "@/app/_components/backend/config";
 import ReactSelect from "react-select";
 import capitalize from "@/app/_utils/capitalize";
 import PricingEditor from "@/app/_components/main/admin/pricing_editor";
+import VideoField from "@/app/_components/main/admin/video_field";
 
 const NewClass = ({ newClass, onHide }) => {
   const [show, setShow] = useState(!!newClass);
@@ -29,7 +30,9 @@ const NewClass = ({ newClass, onHide }) => {
   const [rawImage, setRawImage] = useState(null);
   const [viewImage, setViewImage] = useState(null);
   const [rawVideo, setRawVideo] = useState(null);
-  const [viewVideo, setViewVideo] = useState(null);
+  const [isCompressing, setIsCompressing] = useState(false);
+  // Bumped on submit to reset VideoField (it owns its own preview state).
+  const [videoFieldKey, setVideoFieldKey] = useState(0);
   const [categories, setCategories] = useState(null);
   const [category, setCategory] = useState(null);
   const [subCategory, setSubCategory] = useState(null);
@@ -75,15 +78,11 @@ const NewClass = ({ newClass, onHide }) => {
 
       let video = null;
       if (rawVideo) {
-        setUploadLabel("Compressing Video");
+        setUploadLabel("Video");
         setUploadProgress(0);
         video = await uploadToFirebase(rawVideo, {
           resourceType: "video",
-          onCompressProgress: (pct) => setUploadProgress(pct),
-          onProgress: (pct) => {
-            setUploadLabel("Video");
-            setUploadProgress(pct);
-          },
+          onProgress: (pct) => setUploadProgress(pct),
         });
         setUploadProgress(null);
       }
@@ -111,7 +110,7 @@ const NewClass = ({ newClass, onHide }) => {
       setRawImage(null);
       setViewImage(null);
       setRawVideo(null);
-      setViewVideo(null);
+      setVideoFieldKey((k) => k + 1);
       handleClose();
       toast.dark("Class added successfully");
     } catch (err) {
@@ -283,55 +282,11 @@ const NewClass = ({ newClass, onHide }) => {
                 </div>
               </div>
 
-              <div className="mb-3">
-                <label className="form-label" htmlFor="video">
-                  Class Background Video (optional)
-                </label>
-
-                <div className={viewVideo && "d-flex"}>
-                  {viewVideo && (
-                    <div className="position-relative">
-                      <video
-                        src={viewVideo}
-                        muted
-                        loop
-                        autoPlay
-                        playsInline
-                        width={100}
-                        height={100}
-                        className="preview-image me-2"
-                      />
-
-                      <div
-                        onClick={() => setViewVideo(null)}
-                        className="pe-active alert alert-danger top-0 start-0 position-absolute py-0 pb-1 px-2 m-1"
-                      >
-                        <Trash size={16} color="red" className="text-danger" />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="cus-form-file w-100">
-                    <input
-                      type="file"
-                      accept="video/*"
-                      name="viewVideo"
-                      className="form-control"
-                      id="viewVideo"
-                      onChange={(e) => {
-                        const file = e.target.files[0];
-                        setRawVideo(file);
-
-                        if (file) {
-                          const videoURL = URL.createObjectURL(file);
-                          setViewVideo(videoURL);
-                        }
-                      }}
-                    />
-                    <label className="file-label" htmlFor="viewVideo" />
-                  </div>
-                </div>
-              </div>
+              <VideoField
+                key={videoFieldKey}
+                onChange={setRawVideo}
+                onBusyChange={setIsCompressing}
+              />
 
               <PricingEditor
                 value={pricingTables}
@@ -364,7 +319,7 @@ const NewClass = ({ newClass, onHide }) => {
           <button
             type="submit"
             form="addClass"
-            disabled={isLoading}
+            disabled={isLoading || isCompressing}
             className="btn btn-dark"
           >
             <TickSquare color="white" size={20} />

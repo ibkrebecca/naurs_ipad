@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e \"const p=require\\('./package.json'\\);console.log\\('deps:',JSON.stringify\\({mp4box:p.dependencies.mp4box,'mp4-muxer':p.dependencies['mp4-muxer']},null,1\\)\\);console.log\\('dev:',JSON.stringify\\(p.devDependencies,null,1\\)\\)\")",
+      "Bash(node -e \"console.log\\(require\\('ffmpeg-static'\\)\\)\")",
+      "Bash(node -e \"const p=require\\('./node_modules/mp4box/package.json'\\);console.log\\(JSON.stringify\\({main:p.main,module:p.module,exports:p.exports,browser:p.browser},null,1\\)\\)\")",
+      "Bash(node -e ' *)",
+      "Bash(ln -sfn /Users/ibkrebecca/Desktop/Projects/naurs_ipad/node_modules node_modules)",
+      "Bash(node demux_test.mjs)",
+      "Bash(node demux_prod_test.mjs)",
+      "Bash(node --input-type=module -e ' *)",
+      "Bash(node run_demux.mjs)",
+      "Bash(echo \"EXIT=$?\")",
+      "Bash(node --check app/_utils/webcodecs_transcode.js)",
+      "Bash(node --env-file=.env scripts/recompress_storage_videos.mjs)",
+      "Bash(node --env-file=.env -e ' *)",
+      "Bash(sed -i '' 's|_wc_under_test.mjs|_wc2.mjs|' run_demux.mjs)",
+      "Bash(sed -i '' 's|\"portrait.mp4\",|\"hevc.mov\",\"hevc_portrait.mp4\",\"portrait.mp4\",|' run_demux.mjs)",
+      "Bash(awk '{print $11, $12, $13, $14}')",
+      "Read(//private/var/folders/**)",
+      "Read(//private/tmp/**)",
+      "Bash(ln -sf /Users/ibkrebecca/Desktop/Projects/naurs_ipad/node_modules node_modules)",
+      "Bash(node --env-file=/Users/ibkrebecca/Desktop/Projects/naurs_ipad/.env quality_check.mjs)",
+      "Bash(node --env-file=/Users/ibkrebecca/Desktop/Projects/naurs_ipad/.env -e ' *)",
+      "Bash(sed -i '' 's/d.fields?.title?.stringValue/d.fields?.name?.stringValue/' quality_check.mjs)",
+      "Bash(node --env-file=.env scripts/recompress_storage_videos.mjs --apply)",
+      "Bash(break)"
+    ],
+    "additionalDirectories": [
+      "/private/tmp/claude-501/-Users-ibkrebecca-Desktop-Projects-naurs-ipad/45d3c4c7-724e-442c-a95a-3d705dcc8752"
+    ]
+  }
+}
