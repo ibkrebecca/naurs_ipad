@@ -821,6 +821,12 @@ p {
   left: 0;
 }
 
+/* Inactive videos stay in the DOM (to preserve playback position) but are
+   hidden. Not display:none — that can tear down the decode pipeline. */
+.embla__slide__video.is-hidden {
+  visibility: hidden;
+}
+
 .embla__slide__image {
   width: var(--slide-size);
   height: var(--slide-height);

@@ -6,7 +6,7 @@ import useEmblaDotButton, {
 } from "@/app/_components/embla_dot_btn";
 import Autoplay from "embla-carousel-autoplay";
 import useEmblaCarousel from "embla-carousel-react";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import logo from "@/public/logos/logo.png";
 import Image from "next/image";
 import { useState } from "react";
@@ -16,13 +16,30 @@ import capitalize from "@/app/_utils/capitalize";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "@/app/_components/backend/config";
 
+// Slides were holding for the Autoplay plugin's 4s default, which cut videos
+// off about a second after they had finished buffering.
+const SLIDE_DELAY_MS = 8000;
+
 const options = { loop: true };
+
+// stopOnInteraction: false so a tap on a dot resets the timer instead of
+// killing autoplay for the rest of the session.
+const autoplayOptions = { delay: SLIDE_DELAY_MS, stopOnInteraction: false };
 
 const Hero = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [slides, setSlides] = useState([]);
   const [slide, setSlide] = useState(0);
-  const [emblaRef, embla] = useEmblaCarousel(options, [Autoplay()]);
+
+  // Videos stay mounted once their slide has been reached, so playback position
+  // survives a slide change. They are still fetched lazily — nothing downloads
+  // until its slide is either the active one or the next one up.
+  const [visited, setVisited] = useState(() => new Set([0]));
+  const videoRefs = useRef(new Map());
+
+  const [emblaRef, embla] = useEmblaCarousel(options, [
+    Autoplay(autoplayOptions),
+  ]);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
@@ -42,7 +59,14 @@ const Hero = () => {
     if (!embla) return;
 
     const onUpdate = () => {
-      setSlide(embla.selectedScrollSnap());
+      const i = embla.selectedScrollSnap();
+      setSlide(i);
+
+      setVisited((prev) => {
+        const next = (i + 1) % embla.scrollSnapList().length;
+        if (prev.has(i) && prev.has(next)) return prev;
+        return new Set(prev).add(i).add(next);
+      });
     };
 
     onUpdate();
@@ -54,6 +78,20 @@ const Hero = () => {
       embla.off("reInit", onUpdate);
     };
   }, [embla]);
+
+  useEffect(() => {
+    videoRefs.current.forEach((v, i) => {
+      if (!v) return;
+
+      if (i === slide) {
+        // Resumes from wherever it was paused — the element was never destroyed.
+        // A rejected play() (backgrounded tab, no data yet) is not an error.
+        v.play().catch(() => {});
+      } else {
+        v.pause();
+      }
+    });
+  }, [slide, slides, visited]);
 
   const onNav = useCallback((embla) => {
     const ap = embla?.plugins()?.autoplay;
@@ -73,21 +111,30 @@ const Hero = () => {
             <div className="embla__container">
               {slides.map((s, i) => (
                 <div className="embla__slide" key={i}>
-                  {/* Only the visible slide gets a <video>. Mounting them all
-                      made the home page download every class video at once. */}
-                  {s.video && i === slide && (
+                  {/* Mounted once the slide has been reached (or is next up),
+                      then kept mounted so currentTime is never lost. Mounting
+                      them all up front made the home page download every class
+                      video at once. */}
+                  {s.video && visited.has(i) && (
                     <video
+                      ref={(el) => {
+                        if (el) videoRefs.current.set(i, el);
+                        else videoRefs.current.delete(i);
+                      }}
                       src={s.video}
                       poster={s.image}
                       // "auto", not "metadata" — metadata suppresses the
-                      // buffering autoplay needs. The bandwidth saving comes
-                      // from the i === slide guard above, not from preload.
+                      // buffering playback needs. The bandwidth saving comes
+                      // from the visited guard above, not from preload.
                       preload="auto"
                       muted
                       loop
-                      autoPlay
+                      // No autoPlay: the effect above owns play/pause, so the
+                      // preloaded next slide does not start playing offscreen.
                       playsInline
-                      className="embla__slide__video z-999"
+                      className={`embla__slide__video z-999${
+                        i === slide ? "" : " is-hidden"
+                      }`}
                     />
                   )}
 
